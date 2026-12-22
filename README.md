@@ -103,27 +103,9 @@ La integración usa el **Discord Rich Presence local** (RPC de Discord) para pub
 
 #### Configuración inicial
 
-1. Instala y abre la aplicación de escritorio de Discord e inicia sesión. La integración no se conecta a Discord desde el navegador.
-2. Ve al [Discord Developer Portal](https://discord.com/developers/applications), inicia sesión y pulsa **New Application**.
-3. Ponle cualquier nombre y crea la aplicación. En **General Information**, copia el **Application ID**. No necesitas crear un bot, invitarlo a un servidor ni publicar la aplicación.
-4. Antes de ejecutar ani-tui, define la variable de entorno `ANI_TUI_DISCORD_APP_ID` con ese ID.
-5. Inicia ani-tui, busca un anime, elige un episodio y selecciona una fuente para reproducirlo. La actividad debería aparecer en tu perfil de Discord.
+No necesitas crear una aplicación ni configurar un ID propio: ani-tui incluye un Application ID predeterminado. Solo abre e inicia sesión en la aplicación de escritorio de Discord y luego ejecuta ani-tui. Al reproducir un episodio se publicará la actividad en tu perfil.
 
-En Linux o macOS, configura la variable en la misma terminal desde la que iniciarás ani-tui:
-
-```bash
-export ANI_TUI_DISCORD_APP_ID="123456789012345678"
-ani-tui
-```
-
-Para no repetirlo, añade la línea `export` a tu archivo de inicio de shell (por ejemplo, `~/.bashrc` o `~/.zshrc`) y abre una terminal nueva. En PowerShell de Windows:
-
-```powershell
-$env:ANI_TUI_DISCORD_APP_ID = "123456789012345678"
-ani-tui
-```
-
-Ese valor solo dura mientras siga abierta esa sesión de PowerShell. Para usarlo en una sesión nueva, vuelve a definirlo o configúralo en las variables de entorno de Windows y reinicia la terminal. Sustituye el ejemplo por el Application ID de tu aplicación.
+El Application ID es un identificador público, no una credencial; aunque esté integrado en el programa, se puede ver en el código o extraer del binario. No se incluye ni se necesita un Client Secret. Si mantienes una compilación propia y quieres usar otra aplicación, puedes reemplazar el ID predeterminado con la variable opcional `ANI_TUI_DISCORD_APP_ID`.
 
 #### Activar o desactivar
 
@@ -145,14 +127,14 @@ Usa `false` para desactivar la integración:
 }
 ```
 
-Los cambios hechos directamente en `config.json` se leen al iniciar ani-tui. Para que funcione, la opción debe estar en `true`, `ANI_TUI_DISCORD_APP_ID` debe contener un ID válido y el cliente de escritorio de Discord debe estar abierto.
+Los cambios hechos directamente en `config.json` se leen al iniciar ani-tui. Para que funcione, la opción debe estar en `true` y el cliente de escritorio de Discord debe estar abierto.
 
-También puedes alternar el RPC mientras usas la TUI con `F6`. El cambio se guarda en `config.json`; al activarlo, la actividad se publicará cuando inicies una reproducción. Para encenderlo necesitas haber definido `ANI_TUI_DISCORD_APP_ID` al iniciar ani-tui.
+También puedes alternar el RPC mientras usas la TUI con `F6`. El cambio se guarda en `config.json`; al activarlo, la actividad se publicará cuando inicies una reproducción.
 
 #### Solución de problemas
 
-- **No aparece actividad:** comprueba que Discord de escritorio esté abierto e iniciado con tu cuenta, que `ANI_TUI_DISCORD_APP_ID` esté definido en la terminal que ejecutó ani-tui y que `discord_rpc_enabled` no sea `false`.
-- **El ID no se detecta:** copia el Application ID, no el nombre de la aplicación; no incluyas espacios ni texto adicional. Reinicia ani-tui después de cambiar la variable o el archivo de configuración.
+- **No aparece actividad:** comprueba que Discord de escritorio esté abierto e iniciado con tu cuenta y que `discord_rpc_enabled` no sea `false`.
+- **Usas un ID personalizado:** asegúrate de que `ANI_TUI_DISCORD_APP_ID` contiene el Application ID, no el nombre de la aplicación. El cambio se aplica al iniciar ani-tui.
 - **La actividad no es visible para otras personas:** revisa en Discord **Ajustes de usuario → Privacidad de actividad** que compartir tu actividad esté permitido.
 - **No se actualiza el tiempo ni el estado:** el seguimiento de reproducción se obtiene de `mpv`; en el navegador solo se informa el anime y el episodio.
 
