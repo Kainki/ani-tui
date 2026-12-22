@@ -35,6 +35,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use app::{App, Screen};
 use structs::AudioType;
 
+const DEFAULT_DISCORD_APP_ID: &str = "1583443936758726669";
+
 // ————————————————————————————————————————————————
 // CLI con Clap
 // ————————————————————————————————————————————————
@@ -190,13 +192,7 @@ async fn run_tui() -> Result<()> {
     let (config_dir, user_config, history) = storage::init_and_load();
 
     let mut discord_rpc = if user_config.discord_rpc_enabled {
-        match std::env::var("ANI_TUI_DISCORD_APP_ID") {
-            Ok(app_id) if !app_id.trim().is_empty() => Some(discord::DiscordRpc::start(app_id)),
-            _ => {
-                logger::log_warn("discord", "RPC desactivado: falta ANI_TUI_DISCORD_APP_ID");
-                None
-            }
-        }
+        Some(discord::DiscordRpc::start(discord_app_id()))
     } else {
         None
     };
@@ -317,16 +313,7 @@ fn toggle_discord_rpc(app: &mut App, discord_rpc: &mut Option<discord::DiscordRp
     next_config.discord_rpc_enabled = !app.user_config.discord_rpc_enabled;
 
     let next_rpc = if next_config.discord_rpc_enabled {
-        match std::env::var("ANI_TUI_DISCORD_APP_ID") {
-            Ok(app_id) if !app_id.trim().is_empty() => Some(discord::DiscordRpc::start(app_id)),
-            _ => {
-                app.error_message = Some(
-                    "No se puede activar Discord RPC: define ANI_TUI_DISCORD_APP_ID y reinicia ani-tui."
-                        .to_string(),
-                );
-                return;
-            }
-        }
+        Some(discord::DiscordRpc::start(discord_app_id()))
     } else {
         None
     };
@@ -348,6 +335,35 @@ fn toggle_discord_rpc(app: &mut App, discord_rpc: &mut Option<discord::DiscordRp
     } else {
         "Discord RPC desactivado.".to_string()
     });
+}
+
+fn discord_app_id() -> String {
+    resolve_discord_app_id(std::env::var("ANI_TUI_DISCORD_APP_ID").ok())
+}
+
+fn resolve_discord_app_id(configured_app_id: Option<String>) -> String {
+    configured_app_id
+        .filter(|app_id| !app_id.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_DISCORD_APP_ID.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discord_rpc_uses_the_built_in_id_when_no_override_is_set() {
+        assert_eq!(resolve_discord_app_id(None), DEFAULT_DISCORD_APP_ID);
+        assert_eq!(resolve_discord_app_id(Some("  ".to_string())), DEFAULT_DISCORD_APP_ID);
+    }
+
+    #[test]
+    fn discord_rpc_allows_an_application_id_override() {
+        assert_eq!(
+            resolve_discord_app_id(Some("custom-app-id".to_string())),
+            "custom-app-id"
+        );
+    }
 }
 
 // ————————————————————————————————————————————————
