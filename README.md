@@ -100,7 +100,7 @@ sudo cp target/release/ani-tui /usr/local/bin/
 
 ### Discord Rich Presence
 
-La integración usa el **Discord Rich Presence local** (RPC de Discord) para publicar en tu perfil qué anime y episodio estás reproduciendo. Si reproduces con `mpv`, el estado incluye una barra visual de caracteres, porcentaje y tiempo restante; la barra queda visible también al pausar. La actividad se limpia al cerrar `mpv` o salir de ani-tui. Si se abre el episodio en el navegador, Discord puede mostrar el anime y el episodio, pero no recibe el progreso del navegador.
+La integración usa el **Discord Rich Presence local** (RPC de Discord) para publicar en tu perfil qué anime y episodio estás reproduciendo. Si reproduces con `mpv`, Discord muestra su barra nativa de progreso y el estado indica el porcentaje y el tiempo restante; al pausar, se mantiene el estado de pausa y esos datos de progreso. La actividad se limpia al cerrar `mpv` o salir de ani-tui. Si se abre el episodio en el navegador, Discord puede mostrar el anime y el episodio, pero no recibe el progreso del navegador.
 
 > Esto no es el servidor HTTP de `ani-tui serve`: no expone endpoints ni acepta conexiones RPC de otras aplicaciones. ani-tui se conecta al cliente de escritorio de Discord que ya está ejecutándose en tu equipo.
 
