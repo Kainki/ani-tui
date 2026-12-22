@@ -483,6 +483,8 @@ mod tests {
             episode_number: 5,
             position_secs: 872,
             duration_secs: Some(1440),
+            paused: false,
+            stopped: false,
             ended_eof: false,
         });
 

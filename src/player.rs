@@ -47,6 +47,8 @@ pub struct ProgressUpdate {
     pub episode_number: u32,
     pub position_secs: u64,
     pub duration_secs: Option<u64>,
+    pub paused: bool,
+    pub stopped: bool,
     pub ended_eof: bool,
 }
 
@@ -367,6 +369,7 @@ enum MpvIpcEvent {
     EndFileEof,
     TimePos(f64),
     Duration(f64),
+    Paused(bool),
 }
 
 fn parse_mpv_ipc_line(line: &str) -> Option<MpvIpcEvent> {
@@ -387,6 +390,10 @@ fn parse_mpv_ipc_line(line: &str) -> Option<MpvIpcEvent> {
                 .and_then(|d| d.as_f64())
                 .filter(|d| d.is_finite() && *d > 0.0)
                 .map(MpvIpcEvent::Duration),
+            Some("pause") => val
+                .get("data")
+                .and_then(|d| d.as_bool())
+                .map(MpvIpcEvent::Paused),
             _ => None,
         },
         _ => None,
@@ -424,6 +431,8 @@ async fn monitor_mpv_ipc(
         r#"{"command":["observe_property",1,"time-pos"]}"#,
         "\n",
         r#"{"command":["observe_property",2,"duration"]}"#,
+        "\n",
+        r#"{"command":["observe_property",3,"pause"]}"#,
         "\n"
     );
     if writer.write_all(subscribe.as_bytes()).await.is_err() {
@@ -436,6 +445,8 @@ async fn monitor_mpv_ipc(
     let mut last_dur: Option<u64> = None;
     let mut last_sent_pos: Option<u64> = None;
     let mut last_sent_at: Option<Instant> = None;
+    let mut paused = false;
+    let mut last_sent_paused: Option<bool> = None;
     let mut ended_eof = false;
 
     while let Ok(Some(line)) = lines.next_line().await {
@@ -449,6 +460,26 @@ async fn monitor_mpv_ipc(
             Some(MpvIpcEvent::Duration(d)) => {
                 last_dur = Some(d.floor().max(0.0) as u64);
             }
+            Some(MpvIpcEvent::Paused(value)) => {
+                let changed = paused != value;
+                paused = value;
+                if changed && playback_restarted {
+                    if let Some(pos) = last_pos {
+                        let _ = tx.send(ProgressUpdate {
+                            anime_slug: anime_slug.clone(),
+                            episode_number,
+                            position_secs: pos,
+                            duration_secs: last_dur,
+                            paused,
+                            stopped: false,
+                            ended_eof: false,
+                        });
+                        last_sent_pos = Some(pos);
+                        last_sent_at = Some(Instant::now());
+                        last_sent_paused = Some(paused);
+                    }
+                }
+            }
             Some(MpvIpcEvent::TimePos(secs)) => {
                 if !playback_restarted {
                     continue;
@@ -460,15 +491,18 @@ async fn monitor_mpv_ipc(
                 last_pos = Some(pos);
 
                 let should_emit = last_sent_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(4))
-                    && last_sent_pos != Some(pos);
+                    && (last_sent_pos != Some(pos) || last_sent_paused != Some(paused));
                 if should_emit {
                     last_sent_at = Some(Instant::now());
                     last_sent_pos = Some(pos);
+                    last_sent_paused = Some(paused);
                     let _ = tx.send(ProgressUpdate {
                         anime_slug: anime_slug.clone(),
                         episode_number,
                         position_secs: pos,
                         duration_secs: last_dur,
+                        paused,
+                        stopped: false,
                         ended_eof: false,
                     });
                 }
@@ -477,25 +511,21 @@ async fn monitor_mpv_ipc(
         }
     }
 
-    if let Some(pos) = last_pos {
-        if last_sent_pos != Some(pos) || ended_eof {
-            let _ = tx.send(ProgressUpdate {
-                anime_slug,
-                episode_number,
-                position_secs: pos,
-                duration_secs: last_dur,
-                ended_eof,
-            });
-        }
-    } else if ended_eof {
-        let _ = tx.send(ProgressUpdate {
-            anime_slug,
-            episode_number,
-            position_secs: last_dur.unwrap_or(0),
-            duration_secs: last_dur,
-            ended_eof: true,
-        });
-    }
+    let _ = tx.send(ProgressUpdate {
+        anime_slug,
+        episode_number,
+        position_secs: last_pos.unwrap_or_else(|| {
+            if ended_eof {
+                last_dur.unwrap_or(0)
+            } else {
+                0
+            }
+        }),
+        duration_secs: last_dur,
+        paused,
+        stopped: true,
+        ended_eof,
+    });
 }
 
 #[cfg(not(unix))]
@@ -625,6 +655,10 @@ mod tests {
             Some(MpvIpcEvent::Duration(1440.0))
         );
         assert_eq!(
+            parse_mpv_ipc_line(r#"{"event":"property-change","id":3,"name":"pause","data":true}"#),
+            Some(MpvIpcEvent::Paused(true))
+        );
+        assert_eq!(
             parse_mpv_ipc_line(r#"{"event":"end-file","reason":"eof"}"#),
             Some(MpvIpcEvent::EndFileEof)
         );
@@ -651,6 +685,7 @@ mod tests {
             let mut lines = BufReader::new(reader).lines();
             let _ = lines.next_line().await;
             let _ = lines.next_line().await;
+            let _ = lines.next_line().await;
 
             // Ignorar ruido pre-seek; solo tras playback-restart se actualiza last_pos
             let payload = concat!(
@@ -658,6 +693,7 @@ mod tests {
                 r#"{"event":"playback-restart"}"#, "\n",
                 r#"{"event":"property-change","id":2,"name":"duration","data":1440.0}"#, "\n",
                 r#"{"event":"property-change","id":1,"name":"time-pos","data":872.5}"#, "\n",
+                r#"{"event":"property-change","id":3,"name":"pause","data":true}"#, "\n",
                 r#"{"event":"end-file","reason":"quit"}"#, "\n"
             );
             writer.write_all(payload.as_bytes()).await.unwrap();
@@ -674,6 +710,17 @@ mod tests {
         assert_eq!(update.episode_number, 5);
         assert_eq!(update.position_secs, 872);
         assert_eq!(update.duration_secs, Some(1440));
+        assert!(!update.paused);
+        assert!(!update.stopped);
         assert!(!update.ended_eof);
+
+        let paused_update = rx.recv().await.expect("debió reportar la pausa");
+        assert_eq!(paused_update.position_secs, 872);
+        assert!(paused_update.paused);
+        assert!(!paused_update.stopped);
+
+        let stopped_update = rx.recv().await.expect("debió reportar el cierre");
+        assert_eq!(stopped_update.position_secs, 872);
+        assert!(stopped_update.stopped);
     }
 }
