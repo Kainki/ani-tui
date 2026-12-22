@@ -790,6 +790,9 @@ impl App {
 
     /// Actualiza progreso recibido desde `mpv` y persiste si hubo cambio relevante.
     pub fn apply_playback_progress(&mut self, update: ProgressUpdate) {
+        if update.stopped && update.position_secs == 0 && !update.ended_eof {
+            return;
+        }
         let changed = self.history.record_progress(
             &update.anime_slug,
             update.episode_number,
@@ -961,6 +964,8 @@ mod tests {
             episode_number: 5,
             position_secs: 615,
             duration_secs: Some(1440),
+            paused: false,
+            stopped: false,
             ended_eof: false,
         });
         assert_eq!(app.selected_episode_resume_secs(), Some(615));

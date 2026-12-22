@@ -98,6 +98,7 @@ sudo cp target/release/ani-tui /usr/local/bin/
 ### Discord Rich Presence
 
 ani-tui permite mostrar el anime y episodio que estás reproduciendo en tu perfil de Discord.
+Al reproducir con `mpv`, también muestra el tiempo transcurrido y si el episodio está reproduciéndose o pausado; la actividad se elimina al cerrar el reproductor.
 
 Para habilitar esta función:
 

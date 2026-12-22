@@ -311,6 +311,7 @@ async fn run_tui() -> Result<()> {
 /// Eventos que las tareas asíncronas envían al event loop principal.
 enum AppEvent {
     DiscordUpdate {
+        anime_slug: String,
         title: String,
         episode: u32,
         cover_url: Option<String>,
@@ -365,9 +366,9 @@ fn spawn_cover_fetch(tx: &UnboundedSender<AppEvent>, url: String) {
 /// Procesa un evento de tarea asíncrona y actualiza el estado de la app.
 fn handle_app_event(app: &mut App, event: AppEvent, discord_rpc: Option<&discord::DiscordRpc>) {
     match event {
-        AppEvent::DiscordUpdate { title, episode, cover_url } => {
+        AppEvent::DiscordUpdate { anime_slug, title, episode, cover_url } => {
             if let Some(rpc) = discord_rpc {
-                rpc.update(title, episode, cover_url);
+                rpc.update(anime_slug, title, episode, cover_url);
             }
         }
         AppEvent::SearchResults { animes, page, total_pages, query } => {
@@ -413,6 +414,9 @@ fn handle_app_event(app: &mut App, event: AppEvent, discord_rpc: Option<&discord
             }
         }
         AppEvent::PlaybackProgress(update) => {
+            if let Some(rpc) = discord_rpc {
+                rpc.update_playback(&update);
+            }
             app.apply_playback_progress(update);
         }
         AppEvent::CoverLoaded { url, image } => {
@@ -715,7 +719,7 @@ fn launch_selected_source(
 
     let tx = tx.clone();
     let options = player::PlayOptions {
-        anime_slug,
+        anime_slug: anime_slug.clone(),
         episode_number,
         start_secs,
         progress_tx: Some(progress_tx.clone()),
@@ -729,6 +733,7 @@ fn launch_selected_source(
             player::PlayResult::LaunchedMpv { .. } | player::PlayResult::LaunchedBrowser { .. }
         ) {
             let _ = tx.send(AppEvent::DiscordUpdate {
+                anime_slug,
                 title: anime_title,
                 episode: episode_number,
                 cover_url,
