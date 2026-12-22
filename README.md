@@ -97,18 +97,37 @@ sudo cp target/release/ani-tui /usr/local/bin/
 
 ### Discord Rich Presence
 
-ani-tui permite mostrar el anime y episodio que estás reproduciendo en tu perfil de Discord.
-Al reproducir con `mpv`, también muestra el tiempo transcurrido y si el episodio está reproduciéndose o pausado; la actividad se elimina al cerrar el reproductor.
+La integración usa el **Discord Rich Presence local** (RPC de Discord) para publicar en tu perfil qué anime y episodio estás reproduciendo. Si reproduces con `mpv`, también muestra el estado (reproduciendo o pausado) y el tiempo transcurrido. La actividad se limpia al cerrar `mpv` o salir de ani-tui. Si se abre el episodio en el navegador, Discord puede mostrar el anime y el episodio, pero no recibe el progreso ni el estado de reproducción del navegador.
 
-Para habilitar esta función:
+> Esto no es el servidor HTTP de `ani-tui serve`: no expone endpoints ni acepta conexiones RPC de otras aplicaciones. ani-tui se conecta al cliente de escritorio de Discord que ya está ejecutándose en tu equipo.
 
-1. Crea una aplicación en el [Discord Developer Portal](https://discord.com/developers/applications).
-2. Copia su Application ID.
-3. Configura la variable de entorno `ANI_TUI_DISCORD_APP_ID` con ese ID antes de iniciar ani-tui.
+#### Configuración inicial
 
-Si la variable no está configurada, Discord Rich Presence permanece desactivado y ani-tui sigue funcionando normalmente.
+1. Instala y abre la aplicación de escritorio de Discord e inicia sesión. La integración no se conecta a Discord desde el navegador.
+2. Ve al [Discord Developer Portal](https://discord.com/developers/applications), inicia sesión y pulsa **New Application**.
+3. Ponle cualquier nombre y crea la aplicación. En **General Information**, copia el **Application ID**. No necesitas crear un bot, invitarlo a un servidor ni publicar la aplicación.
+4. Antes de ejecutar ani-tui, define la variable de entorno `ANI_TUI_DISCORD_APP_ID` con ese ID.
+5. Inicia ani-tui, busca un anime, elige un episodio y selecciona una fuente para reproducirlo. La actividad debería aparecer en tu perfil de Discord.
 
-La opción `discord_rpc_enabled` permite activar o desactivar la integración desde `config.json`. Está habilitada por defecto.
+En Linux o macOS, configura la variable en la misma terminal desde la que iniciarás ani-tui:
+
+```bash
+export ANI_TUI_DISCORD_APP_ID="123456789012345678"
+ani-tui
+```
+
+Para no repetirlo, añade la línea `export` a tu archivo de inicio de shell (por ejemplo, `~/.bashrc` o `~/.zshrc`) y abre una terminal nueva. En PowerShell de Windows:
+
+```powershell
+$env:ANI_TUI_DISCORD_APP_ID = "123456789012345678"
+ani-tui
+```
+
+Ese valor solo dura mientras siga abierta esa sesión de PowerShell. Para usarlo en una sesión nueva, vuelve a definirlo o configúralo en las variables de entorno de Windows y reinicia la terminal. Sustituye el ejemplo por el Application ID de tu aplicación.
+
+#### Activar o desactivar
+
+La opción `discord_rpc_enabled` está habilitada por defecto. Se lee desde `config.json`, ubicado en `~/.config/ani-tui/config.json` (en Windows, `%USERPROFILE%\.config\ani-tui\config.json`), o en `$XDG_CONFIG_HOME/ani-tui/config.json` si definiste `XDG_CONFIG_HOME`. Crea el directorio y el archivo si todavía no existen.
 
 Ejemplo:
 
@@ -118,7 +137,24 @@ Ejemplo:
 }
 ```
 
-No incluyas tu Application ID personal en archivos del repositorio.
+Usa `false` para desactivar la integración:
+
+```json
+{
+  "discord_rpc_enabled": false
+}
+```
+
+Los cambios hechos directamente en `config.json` se leen al iniciar ani-tui. Para que funcione, la opción debe estar en `true`, `ANI_TUI_DISCORD_APP_ID` debe contener un ID válido y el cliente de escritorio de Discord debe estar abierto.
+
+También puedes alternar el RPC mientras usas la TUI con `F6`. El cambio se guarda en `config.json`; al activarlo, la actividad se publicará cuando inicies una reproducción. Para encenderlo necesitas haber definido `ANI_TUI_DISCORD_APP_ID` al iniciar ani-tui.
+
+#### Solución de problemas
+
+- **No aparece actividad:** comprueba que Discord de escritorio esté abierto e iniciado con tu cuenta, que `ANI_TUI_DISCORD_APP_ID` esté definido en la terminal que ejecutó ani-tui y que `discord_rpc_enabled` no sea `false`.
+- **El ID no se detecta:** copia el Application ID, no el nombre de la aplicación; no incluyas espacios ni texto adicional. Reinicia ani-tui después de cambiar la variable o el archivo de configuración.
+- **La actividad no es visible para otras personas:** revisa en Discord **Ajustes de usuario → Privacidad de actividad** que compartir tu actividad esté permitido.
+- **No se actualiza el tiempo ni el estado:** el seguimiento de reproducción se obtiene de `mpv`; en el navegador solo se informa el anime y el episodio.
 
 ---
 ## Uso

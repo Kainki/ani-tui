@@ -68,6 +68,7 @@ fn build_help_text() -> Vec<Line<'static>> {
         key_help("Enter", "Confirmar selección (buscar / ver episodios / reproducir)"),
         key_help("Esc / q", "Volver a la pantalla anterior"),
         key_help("?", "Mostrar / ocultar esta ayuda"),
+        key_help("F6", "Activar / desactivar Discord Rich Presence"),
         blank_line(),
 
         // — Búsqueda —

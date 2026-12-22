@@ -189,7 +189,7 @@ async fn run_tui() -> Result<()> {
     // — Cargar configuración e historial de ~/.config/ani-tui/ —
     let (config_dir, user_config, history) = storage::init_and_load();
 
-    let discord_rpc = if user_config.discord_rpc_enabled {
+    let mut discord_rpc = if user_config.discord_rpc_enabled {
         match std::env::var("ANI_TUI_DISCORD_APP_ID") {
             Ok(app_id) if !app_id.trim().is_empty() => Some(discord::DiscordRpc::start(app_id)),
             _ => {
@@ -235,6 +235,11 @@ async fn run_tui() -> Result<()> {
         if event::poll(Duration::from_millis(poll_ms))? {
             if let Event::Key(key) = event::read()? {
                 if key.kind != KeyEventKind::Press {
+                    continue;
+                }
+
+                if key.code == KeyCode::F(6) {
+                    toggle_discord_rpc(&mut app, &mut discord_rpc);
                     continue;
                 }
 
@@ -302,6 +307,47 @@ async fn run_tui() -> Result<()> {
     terminal.show_cursor()?;
 
     Ok(())
+}
+
+fn toggle_discord_rpc(app: &mut App, discord_rpc: &mut Option<discord::DiscordRpc>) {
+    app.error_message = None;
+    app.info_message = None;
+
+    let mut next_config = app.user_config.clone();
+    next_config.discord_rpc_enabled = !app.user_config.discord_rpc_enabled;
+
+    let next_rpc = if next_config.discord_rpc_enabled {
+        match std::env::var("ANI_TUI_DISCORD_APP_ID") {
+            Ok(app_id) if !app_id.trim().is_empty() => Some(discord::DiscordRpc::start(app_id)),
+            _ => {
+                app.error_message = Some(
+                    "No se puede activar Discord RPC: define ANI_TUI_DISCORD_APP_ID y reinicia ani-tui."
+                        .to_string(),
+                );
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    let Some(config_dir) = app.config_dir.as_deref() else {
+        app.error_message =
+            Some("No se pudo guardar la configuración: directorio no disponible.".to_string());
+        return;
+    };
+    if let Err(error) = storage::save_config(config_dir, &next_config) {
+        app.error_message = Some(format!("No se pudo guardar la configuración: {error}"));
+        return;
+    }
+
+    app.user_config = next_config;
+    *discord_rpc = next_rpc;
+    app.info_message = Some(if app.user_config.discord_rpc_enabled {
+        "Discord RPC activado. Se publicará al iniciar una reproducción.".to_string()
+    } else {
+        "Discord RPC desactivado.".to_string()
+    });
 }
 
 // ————————————————————————————————————————————————
