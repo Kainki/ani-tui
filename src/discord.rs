@@ -23,6 +23,23 @@ fn discord_cover_url(url: &str) -> String {
     )
 }
 
+fn format_playback_status(position_secs: u64, duration_secs: Option<u64>, paused: bool) -> String {
+    let status = if paused {
+        "⏸ Pausado"
+    } else {
+        "▶ Reproduciendo"
+    };
+
+    match duration_secs {
+        Some(duration) => format!(
+            "{} · -{}",
+            status,
+            format_duration(duration.saturating_sub(position_secs))
+        ),
+        None => status.to_string(),
+    }
+}
+
 enum Command {
     Update {
         anime_slug: String,
@@ -74,17 +91,11 @@ impl PresenceState {
         }
 
         if let Some(playback) = &self.playback {
-            let status = if playback.paused {
-                "⏸ Pausado"
-            } else {
-                "▶ Reproduciendo"
-            };
-            presence = presence.state(format!(
-                "{} · {}",
-                status,
-                format_duration(playback.position_secs)
+            presence = presence.state(format_playback_status(
+                playback.position_secs,
+                playback.duration_secs,
+                playback.paused,
             ));
-
             if !playback.paused {
                 let now_ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -322,6 +333,19 @@ mod tests {
             playback_timestamp_bounds(10_000_000, 1_300, Some(1_200)),
             (8_800_000, Some(10_000_000))
         );
+    }
+
+    #[test]
+    fn playback_status_shows_remaining_time_and_pause_icon() {
+        assert_eq!(
+            format_playback_status(872, Some(1440), false),
+            "▶ Reproduciendo · -09:28"
+        );
+        assert_eq!(
+            format_playback_status(872, Some(1440), true),
+            "⏸ Pausado · -09:28"
+        );
+        assert_eq!(format_playback_status(872, None, true), "⏸ Pausado");
     }
 }
 
