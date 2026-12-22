@@ -1,11 +1,10 @@
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::storage::format_duration;
-
-const PROGRESS_BAR_WIDTH: usize = 10;
 
 fn discord_cover_url(url: &str) -> String {
     let encoded: String = url
@@ -37,19 +36,11 @@ fn format_playback_status(position_secs: u64, duration_secs: Option<u64>, paused
     };
 
     let position = position_secs.min(duration);
-    let filled =
-        (u128::from(position) * PROGRESS_BAR_WIDTH as u128 / u128::from(duration)) as usize;
     let percent = (u128::from(position) * 100 / u128::from(duration)) as u64;
-    let bar = format!(
-        "{}{}",
-        "█".repeat(filled),
-        "░".repeat(PROGRESS_BAR_WIDTH - filled)
-    );
 
     format!(
-        "{} [{}] {:>3}% · -{}",
+        "{} · {:>3}% · -{}",
         status,
-        bar,
         percent,
         format_duration(duration - position)
     )
@@ -88,6 +79,14 @@ struct PresenceState {
     episode: u32,
     cover_url: Option<String>,
     playback: Option<PlaybackStatus>,
+}
+
+fn cover_url_for_update(
+    cover_cache: &HashMap<String, String>,
+    anime_slug: &str,
+    new_cover_url: Option<String>,
+) -> Option<String> {
+    new_cover_url.or_else(|| cover_cache.get(anime_slug).cloned())
 }
 
 impl PresenceState {
@@ -147,6 +146,7 @@ impl DiscordRpc {
             let mut client: Option<DiscordIpcClient> = None;
             let mut presence_state: Option<PresenceState> = None;
             let mut latest_playback: Option<PlaybackStatus> = None;
+            let mut cover_cache = HashMap::new();
 
             while let Ok(command) = rx.recv() {
                 match command {
@@ -156,6 +156,10 @@ impl DiscordRpc {
                         episode,
                         cover_url,
                     } => {
+                        let cover_url = cover_url_for_update(&cover_cache, &anime_slug, cover_url);
+                        if let Some(url) = &cover_url {
+                            cover_cache.insert(anime_slug.clone(), url.clone());
+                        }
                         let playback = latest_playback.take().filter(|status| {
                             status.anime_slug == anime_slug && status.episode == episode
                         });
@@ -354,11 +358,11 @@ mod tests {
     fn playback_status_shows_remaining_time_and_pause_icon() {
         assert_eq!(
             format_playback_status(872, Some(1440), false),
-            "▶ Reproduciendo [██████░░░░]  60% · -09:28"
+            "▶ Reproduciendo ·  60% · -09:28"
         );
         assert_eq!(
             format_playback_status(872, Some(1440), true),
-            "⏸ Pausado [██████░░░░]  60% · -09:28"
+            "⏸ Pausado ·  60% · -09:28"
         );
         assert_eq!(format_playback_status(872, None, true), "⏸ Pausado");
     }
@@ -367,12 +371,35 @@ mod tests {
     fn playback_status_clamps_progress_to_episode_duration() {
         assert_eq!(
             format_playback_status(150, Some(100), false),
-            "▶ Reproduciendo [██████████] 100% · -00:00"
+            "▶ Reproduciendo · 100% · -00:00"
         );
         assert_eq!(
             format_playback_status(50, Some(0), false),
             "▶ Reproduciendo"
         );
+    }
+
+    #[test]
+    fn update_without_cover_keeps_the_cached_anime_cover() {
+        let cover_cache = HashMap::from([(
+            "anime-a".to_string(),
+            "https://example.com/cover.jpg".to_string(),
+        )]);
+
+        assert_eq!(
+            cover_url_for_update(&cover_cache, "anime-a", None),
+            Some("https://example.com/cover.jpg".into())
+        );
+    }
+
+    #[test]
+    fn update_does_not_reuse_another_animes_cached_cover() {
+        let cover_cache = HashMap::from([(
+            "anime-a".to_string(),
+            "https://example.com/cover.jpg".to_string(),
+        )]);
+
+        assert_eq!(cover_url_for_update(&cover_cache, "anime-b", None), None);
     }
 }
 
