@@ -10,7 +10,7 @@ set -euo pipefail
 
 # --- Constantes ------------------------------------------------
 BINARY="ani-tui"
-REPO="glimp-ly/ani-tui"
+REPO="Kainki/ani-tui"
 INSTALL_DIR="${PREFIX:-/usr/local}/bin"
 GITHUB_API="https://api.github.com/repos/${REPO}/releases/latest"
 _TMPDIR=""  # scope global para que el trap EXIT siempre lo vea
@@ -64,12 +64,15 @@ need() {
 
 # --- Detectar arquitectura -------------------------------------
 detect_arch() {
-    local machine
+    local os machine
+    os=$(uname -s)
     machine=$(uname -m)
-    case "$machine" in
-        x86_64)        echo "x86_64-unknown-linux-gnu" ;;
-        aarch64|arm64) echo "aarch64-unknown-linux-gnu" ;;
-        *)             die "Arquitectura no soportada: $machine" ;;
+    case "${os}:${machine}" in
+        Linux:x86_64)       echo "x86_64-unknown-linux-gnu" ;;
+        Linux:aarch64|Linux:arm64) echo "aarch64-unknown-linux-gnu" ;;
+        Darwin:x86_64)      echo "x86_64-apple-darwin" ;;
+        Darwin:arm64)       echo "aarch64-apple-darwin" ;;
+        *)                  die "Sistema o arquitectura no soportados: ${os}/${machine}" ;;
     esac
 }
 
@@ -82,12 +85,13 @@ needs_sudo() {
 install_binary() {
     local src="$1"
     local dest="${INSTALL_DIR}/${BINARY}"
-    mkdir -p "$INSTALL_DIR" 2>/dev/null || true
     if needs_sudo; then
         step "Instalando en ${dest} (se requerira contrasena)..."
-        sudo install -Dm755 "$src" "$dest"
+        sudo mkdir -p "$INSTALL_DIR"
+        sudo install -m755 "$src" "$dest"
     else
-        install -Dm755 "$src" "$dest"
+        mkdir -p "$INSTALL_DIR"
+        install -m755 "$src" "$dest"
     fi
 }
 

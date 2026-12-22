@@ -55,7 +55,7 @@ sudo dnf install curl cargo mpv xdg-utils
 
 ```bash
 # Clonar el repositorio
-git clone https://github.com/glimp-ly/ani-tui
+git clone https://github.com/Kainki/ani-tui
 cd ani-tui
 
 # Dar permisos de ejecución al script
@@ -75,13 +75,16 @@ El script detecta automáticamente si necesita `sudo` según el directorio de de
 (`/usr/local/bin` por defecto). Con `PREFIX=~/.local` se instala en `~/.local/bin`
 sin necesidad de privilegios.
 
+En Windows, descarga el archivo `.exe` adecuado desde [Releases](https://github.com/Kainki/ani-tui/releases).
+En macOS, el instalador detecta automáticamente la arquitectura y descarga el binario correspondiente.
+
 ---
 
 ### Método 2 — Manual (desde el código fuente)
 
 ```bash
 # Clonar el repositorio
-git clone https://github.com/glimp-ly/ani-tui
+git clone https://github.com/Kainki/ani-tui
 cd ani-tui
 
 # Compilar en modo release

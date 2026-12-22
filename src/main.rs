@@ -43,7 +43,7 @@ use structs::AudioType;
 #[derive(Parser, Debug)]
 #[command(
     name = "ani-tui",
-    version = "0.2.0",
+    version = "0.2.1",
     author = "glimp",
     about = "🎌 TUI para buscar y reproducir anime sin anuncios",
     long_about = None
