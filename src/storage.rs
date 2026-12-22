@@ -356,6 +356,23 @@ pub fn save_history(dir: &Path, history: &WatchHistory) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Persiste la configuración de forma atómica en `config.json`.
+pub fn save_config(dir: &Path, config: &UserConfig) -> anyhow::Result<()> {
+    fs::create_dir_all(dir)
+        .with_context(|| format!("No se pudo crear directorio {}", dir.display()))?;
+
+    let target = dir.join(CONFIG_FILE_NAME);
+    let tmp = dir.join(format!("{}.tmp.{}", CONFIG_FILE_NAME, std::process::id()));
+    let json = serde_json::to_string_pretty(config).context("Error serializando configuración")?;
+
+    fs::write(&tmp, json).with_context(|| format!("Error escribiendo {}", tmp.display()))?;
+    fs::rename(&tmp, &target).with_context(|| {
+        let _ = fs::remove_file(&tmp);
+        format!("Error actualizando {}", target.display())
+    })?;
+    Ok(())
+}
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -419,6 +436,19 @@ mod tests {
         let (cfg3, _) = load_from_dir(&dir);
         assert_eq!(cfg3, UserConfig::default());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saves_config_and_preserves_other_settings() {
+        let dir = temp_dir("config");
+        let mut config = UserConfig::default();
+        config.discord_rpc_enabled = false;
+
+        save_config(&dir, &config).unwrap();
+        let (loaded, _) = load_from_dir(&dir);
+
+        assert_eq!(loaded, config);
         let _ = fs::remove_dir_all(&dir);
     }
 
