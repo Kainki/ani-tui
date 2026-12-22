@@ -34,6 +34,7 @@ enum Command {
         anime_slug: String,
         episode: u32,
         position_secs: u64,
+        duration_secs: Option<u64>,
         paused: bool,
         stopped: bool,
     },
@@ -44,6 +45,7 @@ struct PlaybackStatus {
     anime_slug: String,
     episode: u32,
     position_secs: u64,
+    duration_secs: Option<u64>,
     paused: bool,
     stopped: bool,
 }
@@ -84,15 +86,21 @@ impl PresenceState {
             ));
 
             if !playback.paused {
-                let now = SystemTime::now()
+                let now_ms = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
-                    .as_secs();
-                let position = i64::try_from(playback.position_secs).unwrap_or(i64::MAX);
-                let start = i64::try_from(now)
-                    .unwrap_or(i64::MAX)
-                    .saturating_sub(position);
-                presence = presence.timestamps(activity::Timestamps::new().start(start));
+                    .as_millis();
+                let now_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+                let (start, end) = playback_timestamp_bounds(
+                    now_ms,
+                    playback.position_secs,
+                    playback.duration_secs,
+                );
+                let mut timestamps = activity::Timestamps::new().start(start);
+                if let Some(end) = end {
+                    timestamps = timestamps.end(end);
+                }
+                presence = presence.timestamps(timestamps);
             }
         }
 
@@ -149,6 +157,7 @@ impl DiscordRpc {
                         anime_slug,
                         episode,
                         position_secs,
+                        duration_secs,
                         paused,
                         stopped,
                     } => {
@@ -156,6 +165,7 @@ impl DiscordRpc {
                             anime_slug: anime_slug.clone(),
                             episode,
                             position_secs,
+                            duration_secs,
                             paused,
                             stopped,
                         };
@@ -254,9 +264,64 @@ impl DiscordRpc {
             anime_slug: update.anime_slug.clone(),
             episode: update.episode_number,
             position_secs: update.position_secs,
+            duration_secs: update.duration_secs,
             paused: update.paused,
             stopped: update.stopped,
         });
+    }
+}
+
+fn seconds_to_millis(seconds: u64) -> i64 {
+    i64::try_from(seconds)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1_000)
+}
+
+fn playback_timestamp_bounds(
+    now_ms: i64,
+    position_secs: u64,
+    duration_secs: Option<u64>,
+) -> (i64, Option<i64>) {
+    let duration_ms = duration_secs
+        .filter(|duration| *duration > 0)
+        .map(seconds_to_millis);
+    let mut position_ms = seconds_to_millis(position_secs);
+    if let Some(duration_ms) = duration_ms {
+        position_ms = position_ms.min(duration_ms);
+    }
+
+    let start = now_ms.saturating_sub(position_ms);
+    let end = duration_ms
+        .map(|duration_ms| now_ms.saturating_add(duration_ms.saturating_sub(position_ms)));
+    (start, end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_timestamps_include_end_and_remaining_duration_when_known() {
+        assert_eq!(
+            playback_timestamp_bounds(10_000_000, 120, Some(1_200)),
+            (9_880_000, Some(11_080_000))
+        );
+    }
+
+    #[test]
+    fn playback_timestamps_only_include_start_when_duration_is_unknown() {
+        assert_eq!(
+            playback_timestamp_bounds(10_000_000, 120, None),
+            (9_880_000, None)
+        );
+    }
+
+    #[test]
+    fn playback_timestamps_clamp_positions_past_episode_duration() {
+        assert_eq!(
+            playback_timestamp_bounds(10_000_000, 1_300, Some(1_200)),
+            (8_800_000, Some(10_000_000))
+        );
     }
 }
 
