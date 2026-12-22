@@ -5,6 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::storage::format_duration;
 
+const PROGRESS_BAR_WIDTH: usize = 10;
+
 fn discord_cover_url(url: &str) -> String {
     let encoded: String = url
         .bytes()
@@ -30,14 +32,27 @@ fn format_playback_status(position_secs: u64, duration_secs: Option<u64>, paused
         "▶ Reproduciendo"
     };
 
-    match duration_secs {
-        Some(duration) => format!(
-            "{} · -{}",
-            status,
-            format_duration(duration.saturating_sub(position_secs))
-        ),
-        None => status.to_string(),
-    }
+    let Some(duration) = duration_secs.filter(|duration| *duration > 0) else {
+        return status.to_string();
+    };
+
+    let position = position_secs.min(duration);
+    let filled =
+        (u128::from(position) * PROGRESS_BAR_WIDTH as u128 / u128::from(duration)) as usize;
+    let percent = (u128::from(position) * 100 / u128::from(duration)) as u64;
+    let bar = format!(
+        "{}{}",
+        "█".repeat(filled),
+        "░".repeat(PROGRESS_BAR_WIDTH - filled)
+    );
+
+    format!(
+        "{} [{}] {:>3}% · -{}",
+        status,
+        bar,
+        percent,
+        format_duration(duration - position)
+    )
 }
 
 enum Command {
@@ -339,13 +354,25 @@ mod tests {
     fn playback_status_shows_remaining_time_and_pause_icon() {
         assert_eq!(
             format_playback_status(872, Some(1440), false),
-            "▶ Reproduciendo · -09:28"
+            "▶ Reproduciendo [██████░░░░]  60% · -09:28"
         );
         assert_eq!(
             format_playback_status(872, Some(1440), true),
-            "⏸ Pausado · -09:28"
+            "⏸ Pausado [██████░░░░]  60% · -09:28"
         );
         assert_eq!(format_playback_status(872, None, true), "⏸ Pausado");
+    }
+
+    #[test]
+    fn playback_status_clamps_progress_to_episode_duration() {
+        assert_eq!(
+            format_playback_status(150, Some(100), false),
+            "▶ Reproduciendo [██████████] 100% · -00:00"
+        );
+        assert_eq!(
+            format_playback_status(50, Some(0), false),
+            "▶ Reproduciendo"
+        );
     }
 }
 
