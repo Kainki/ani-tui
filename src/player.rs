@@ -265,6 +265,7 @@ pub(crate) fn build_mpv_args(
     Ok(args)
 }
 
+#[cfg(unix)]
 fn next_ipc_socket_path() -> PathBuf {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|s| !s.is_empty())
@@ -273,6 +274,29 @@ fn next_ipc_socket_path() -> PathBuf {
     let seq = IPC_SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
     base.join(format!("ani-tui-mpv-{}-{}.sock", std::process::id(), seq))
 }
+
+#[cfg(windows)]
+fn next_ipc_socket_path() -> PathBuf {
+    let seq = IPC_SOCKET_COUNTER.fetch_add(1, Ordering::Relaxed);
+    PathBuf::from(format!(
+        r"\\.\pipe\ani-tui-mpv-{}-{}",
+        std::process::id(),
+        seq
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn next_ipc_socket_path() -> PathBuf {
+    PathBuf::new()
+}
+
+#[cfg(unix)]
+fn cleanup_ipc_socket(path: &Path) {
+    let _ = std::fs::remove_file(path);
+}
+
+#[cfg(not(unix))]
+fn cleanup_ipc_socket(_path: &Path) {}
 
 fn spawn_mpv_child(
     url: &str,
@@ -312,9 +336,9 @@ async fn launch_mpv_async(
     headers: &[(String, String)],
     options: &PlayOptions,
 ) -> Result<()> {
-    let ipc_path = if cfg!(unix) && options.progress_tx.is_some() {
+    let ipc_path = if cfg!(any(unix, windows)) && options.progress_tx.is_some() {
         let p = next_ipc_socket_path();
-        let _ = std::fs::remove_file(&p);
+        cleanup_ipc_socket(&p);
         Some(p)
     } else {
         None
@@ -333,7 +357,7 @@ async fn launch_mpv_async(
 
     if let Some(status) = child.try_wait().context("Error comprobando estado de mpv")? {
         if let Some(ref p) = ipc_path {
-            let _ = std::fs::remove_file(p);
+            cleanup_ipc_socket(p);
         }
         return Err(anyhow::anyhow!("mpv salió prematuramente con estado {}", status));
     }
@@ -356,7 +380,7 @@ async fn launch_mpv_async(
             Err(e) => logger::log_warn("player::mpv", &format!("Error esperando a mpv: {}", e)),
         }
         if let Some(ref p) = cleanup_sock {
-            let _ = std::fs::remove_file(p);
+            cleanup_ipc_socket(p);
         }
     });
 
@@ -365,7 +389,6 @@ async fn launch_mpv_async(
 
 #[derive(Debug, PartialEq)]
 enum MpvIpcEvent {
-    PlaybackRestart,
     EndFileEof,
     TimePos(f64),
     Duration(f64),
@@ -376,7 +399,6 @@ fn parse_mpv_ipc_line(line: &str) -> Option<MpvIpcEvent> {
     let val: serde_json::Value = serde_json::from_str(line).ok()?;
     let event = val.get("event")?.as_str()?;
     match event {
-        "playback-restart" => Some(MpvIpcEvent::PlaybackRestart),
         "end-file" => (val.get("reason").and_then(|r| r.as_str()) == Some("eof"))
             .then_some(MpvIpcEvent::EndFileEof),
         "property-change" => match val.get("name").and_then(|n| n.as_str()) {
@@ -407,7 +429,7 @@ async fn monitor_mpv_ipc(
     episode_number: u32,
     tx: UnboundedSender<ProgressUpdate>,
 ) {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::split;
     use tokio::net::UnixStream;
 
     let mut stream_opt = None;
@@ -426,7 +448,51 @@ async fn monitor_mpv_ipc(
         return;
     };
 
-    let (reader, mut writer) = stream.into_split();
+    let (reader, writer) = split(stream);
+    monitor_mpv_ipc_stream(reader, writer, anime_slug, episode_number, tx).await;
+}
+
+#[cfg(windows)]
+async fn monitor_mpv_ipc(
+    pipe_path: &Path,
+    anime_slug: String,
+    episode_number: u32,
+    tx: UnboundedSender<ProgressUpdate>,
+) {
+    use tokio::net::windows::named_pipe::ClientOptions;
+
+    let mut stream_opt = None;
+    for _ in 0..25 {
+        match ClientOptions::new().open(pipe_path) {
+            Ok(stream) => {
+                stream_opt = Some(stream);
+                break;
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(120)).await,
+        }
+    }
+
+    let Some(stream) = stream_opt else {
+        logger::log_warn("player::ipc", "no se pudo conectar a la named pipe de mpv");
+        return;
+    };
+
+    let (reader, writer) = tokio::io::split(stream);
+    monitor_mpv_ipc_stream(reader, writer, anime_slug, episode_number, tx).await;
+}
+
+async fn monitor_mpv_ipc_stream<R, W>(
+    reader: R,
+    mut writer: W,
+    anime_slug: String,
+    episode_number: u32,
+    tx: UnboundedSender<ProgressUpdate>,
+) where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
     let subscribe = concat!(
         r#"{"command":["observe_property",1,"time-pos"]}"#,
         "\n",
@@ -440,30 +506,42 @@ async fn monitor_mpv_ipc(
     }
 
     let mut lines = BufReader::new(reader).lines();
-    let mut playback_restarted = false;
     let mut last_pos: Option<u64> = None;
     let mut last_dur: Option<u64> = None;
     let mut last_sent_pos: Option<u64> = None;
     let mut last_sent_at: Option<Instant> = None;
     let mut paused = false;
     let mut last_sent_paused: Option<bool> = None;
+    let mut last_sent_duration: Option<u64> = None;
     let mut ended_eof = false;
 
     while let Ok(Some(line)) = lines.next_line().await {
         match parse_mpv_ipc_line(&line) {
-            Some(MpvIpcEvent::PlaybackRestart) => {
-                playback_restarted = true;
-            }
             Some(MpvIpcEvent::EndFileEof) => {
                 ended_eof = true;
             }
             Some(MpvIpcEvent::Duration(d)) => {
                 last_dur = Some(d.floor().max(0.0) as u64);
+                if let Some(pos) = last_pos.filter(|_| last_sent_duration != last_dur) {
+                    let _ = tx.send(ProgressUpdate {
+                        anime_slug: anime_slug.clone(),
+                        episode_number,
+                        position_secs: pos,
+                        duration_secs: last_dur,
+                        paused,
+                        stopped: false,
+                        ended_eof: false,
+                    });
+                    last_sent_pos = Some(pos);
+                    last_sent_at = Some(Instant::now());
+                    last_sent_paused = Some(paused);
+                    last_sent_duration = last_dur;
+                }
             }
             Some(MpvIpcEvent::Paused(value)) => {
                 let changed = paused != value;
                 paused = value;
-                if changed && playback_restarted {
+                if changed {
                     if let Some(pos) = last_pos {
                         let _ = tx.send(ProgressUpdate {
                             anime_slug: anime_slug.clone(),
@@ -477,25 +555,24 @@ async fn monitor_mpv_ipc(
                         last_sent_pos = Some(pos);
                         last_sent_at = Some(Instant::now());
                         last_sent_paused = Some(paused);
+                        last_sent_duration = last_dur;
                     }
                 }
             }
             Some(MpvIpcEvent::TimePos(secs)) => {
-                if !playback_restarted {
-                    continue;
-                }
                 let pos = secs.floor().max(0.0) as u64;
-                if pos < 3 && last_pos.is_none_or(|p| p < 5) {
-                    continue;
-                }
                 last_pos = Some(pos);
 
-                let should_emit = last_sent_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(4))
-                    && (last_sent_pos != Some(pos) || last_sent_paused != Some(paused));
+                let should_emit = last_sent_at.is_none()
+                    || (last_sent_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(4))
+                        && (last_sent_pos != Some(pos)
+                            || last_sent_paused != Some(paused)
+                            || last_sent_duration != last_dur));
                 if should_emit {
                     last_sent_at = Some(Instant::now());
                     last_sent_pos = Some(pos);
                     last_sent_paused = Some(paused);
+                    last_sent_duration = last_dur;
                     let _ = tx.send(ProgressUpdate {
                         anime_slug: anime_slug.clone(),
                         episode_number,
@@ -528,7 +605,7 @@ async fn monitor_mpv_ipc(
     });
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 async fn monitor_mpv_ipc(
     _sock_path: &Path,
     _anime_slug: String,
@@ -644,7 +721,7 @@ mod tests {
     fn parses_real_mpv_ipc_json_events() {
         assert_eq!(
             parse_mpv_ipc_line(r#"{"event":"playback-restart"}"#),
-            Some(MpvIpcEvent::PlaybackRestart)
+            None
         );
         assert_eq!(
             parse_mpv_ipc_line(r#"{"event":"property-change","id":1,"name":"time-pos","data":872.5}"#),
@@ -687,10 +764,8 @@ mod tests {
             let _ = lines.next_line().await;
             let _ = lines.next_line().await;
 
-            // Ignorar ruido pre-seek; solo tras playback-restart se actualiza last_pos
+            // Las propiedades observadas funcionan aunque playback-restart ocurra antes de conectar.
             let payload = concat!(
-                r#"{"event":"property-change","id":1,"name":"time-pos","data":0.0}"#, "\n",
-                r#"{"event":"playback-restart"}"#, "\n",
                 r#"{"event":"property-change","id":2,"name":"duration","data":1440.0}"#, "\n",
                 r#"{"event":"property-change","id":1,"name":"time-pos","data":872.5}"#, "\n",
                 r#"{"event":"property-change","id":3,"name":"pause","data":true}"#, "\n",
