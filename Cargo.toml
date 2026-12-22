@@ -1,6 +1,6 @@
 [package]
 name = "ani-tui"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "TUI interactiva para buscar y reproducir anime desde animeav1.com"
 authors = ["glimp"]
